@@ -404,6 +404,25 @@ const App: React.FC = () => {
     }
   };
 
+  const applyGame = (nextGame: Game) => {
+    setGame(nextGame);
+    syncConnectionIdFromGame(nextGame);
+    syncRoleFromGame(nextGame);
+  };
+
+  const appendSystemMessage = (text: string, timestamp?: number) => {
+    setMessages(prev => [...prev, { text, type: 'system', timestamp: timestamp || Date.now() }]);
+  };
+
+  const clearTurnView = () => {
+    setIsDescriber(false);
+    setIsChoosingWord(false);
+    setSecretWord('');
+    setCurrentHint('');
+    setWordOptions([]);
+    setEmojis([]);
+  };
+
   const handleMessage = (data: WebSocketIncomingMessage) => {
     if (data.eventId) {
       if (seenEventIdsRef.current.has(data.eventId)) {
@@ -432,9 +451,7 @@ const App: React.FC = () => {
       case 'playerJoined':
         playSound('playerJoined');
         rememberGameInUrl(data.game.gameId);
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        applyGame(data.game);
         setIsLoading(false);
         if (data.game.gameState === 'IN_PROGRESS') {
           startRoundTimer(data.game);
@@ -442,27 +459,18 @@ const App: React.FC = () => {
         break;
       case 'spectatorJoined':
         rememberGameInUrl(data.game.gameId);
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        applyGame(data.game);
         setIsSpectator(true);
         break;
       case 'playerNameUpdated':
       case 'playerReconnected':
       case 'gameUpdated':
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
-        if (data.action === 'playerReconnected') {
-          // Don't show message for own reconnection
-        }
+        applyGame(data.game);
         console.log('Player joined/updated/reconnected:', data.game);
         break;
       case 'gameStarted':
         playSound('gameStart');
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        applyGame(data.game);
         setIsLoading(false);
         setEmojis([]); // Clear emojis from previous rounds
         setMessages([
@@ -491,11 +499,7 @@ const App: React.FC = () => {
           });
         }, 1000);
 
-        setMessages(prev => [...prev, { 
-          text: `📝 Choose a word to describe from the options below!`, 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        appendSystemMessage(`📝 Choose a word to describe from the options below!`);
         break;
       }
       case 'describeWord':
@@ -503,11 +507,7 @@ const App: React.FC = () => {
         setIsChoosingWord(false);
         setSecretWord(data.word);
         setEmojis([]); // Clear previous emojis
-        setMessages(prev => [...prev, { 
-          text: `🎨 You are the Describer! Start describing the word "${data.word}" with emojis.`, 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        appendSystemMessage(`🎨 You are the Describer! Start describing the word "${data.word}" with emojis.`);
         // Start timer when describing begins - use the game data from the server
         if (data.game) {
           setGame(data.game);
@@ -516,19 +516,13 @@ const App: React.FC = () => {
         }
         break;
       case 'turnStarted':
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        applyGame(data.game);
         setIsChoosingWord(false);
         setEmojis([]); // Clear emojis for new turn
         setCurrentHint(data.hint || '');
         if (data.game.currentDescriberIndex !== undefined && data.game.players[data.game.currentDescriberIndex]) {
           const describerName = data.game.players[data.game.currentDescriberIndex].name;
-          setMessages(prev => [...prev, { 
-            text: `🎯 ${describerName} is now describing! Start guessing!`, 
-            type: 'system', 
-            timestamp: Date.now() 
-          }]);
+          appendSystemMessage(`🎯 ${describerName} is now describing! Start guessing!`);
         }
         // Start the round timer
         startRoundTimer(data.game);
@@ -549,116 +543,59 @@ const App: React.FC = () => {
         break;
       case 'wordGuessed':
         playSound('correctGuess');
-        setMessages(prev => [...prev, {
-          text: `🎉 ${data.guesserName} guessed correctly! The word was: ${data.word}`,
-          type: 'system',
-          timestamp: Date.now()
-        }]);
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        appendSystemMessage(`🎉 ${data.guesserName} guessed correctly! The word was: ${data.word}`);
+        applyGame(data.game);
         // Clear timer when word is guessed
         clearRoundTimer();
         break;
       case 'nextTurn':
         setGame(data.game);
         syncConnectionIdFromGame(data.game);
-        setIsDescriber(false);
-        setIsChoosingWord(false);
-        setSecretWord('');
-        setCurrentHint('');
-        setWordOptions([]);
-        setEmojis([]);
+        clearTurnView();
         // Clear timer for next turn
         clearRoundTimer();
         if (data.game.currentRound && data.game.maxRounds) {
-          setMessages(prev => [...prev, { 
-            text: `🔄 Round ${data.game.currentRound} of ${data.game.maxRounds} - Next turn!`, 
-            type: 'system', 
-            timestamp: Date.now() 
-          }]);
+          appendSystemMessage(`🔄 Round ${data.game.currentRound} of ${data.game.maxRounds} - Next turn!`);
         }
         break;
       case 'gameEnded':
         playSound('gameEnd');
         setGame(data.game);
-        setIsDescriber(false);
-        setIsChoosingWord(false);
-        setSecretWord('');
-        setCurrentHint('');
-        setWordOptions([]);
-        setEmojis([]);
+        clearTurnView();
         clearRoundTimer(); // Clear timer when game ends
-        setMessages(prev => [...prev, { 
-          text: `🏁 Game ended! Check the final scores above.`, 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        appendSystemMessage(`🏁 Game ended! Check the final scores above.`);
         break;
       case 'gameRestarted':
         setGame(data.game);
-        setIsDescriber(false);
-        setIsChoosingWord(false);
-        setSecretWord('');
-        setCurrentHint('');
-        setWordOptions([]);
-        setEmojis([]);
+        clearTurnView();
         setGuess('');
         setMessages([]);
         clearRoundTimer();
         if (data.isNewOwner) {
-          setMessages(prev => [...prev, { 
-            text: '👑 You are now the game owner!', 
-            type: 'system', 
-            timestamp: Date.now() 
-          }]);
+          appendSystemMessage('👑 You are now the game owner!');
         } else if (data.message) {
-          setMessages(prev => [...prev, { 
-            text: data.message, 
-            type: 'system', 
-            timestamp: Date.now() 
-          }]);
+          appendSystemMessage(data.message);
         }
         break;
       case 'playerRejoined':
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
-        setMessages(prev => [...prev, { 
-          text: `🔄 ${data.rejoinedPlayer} has rejoined the game!`, 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        applyGame(data.game);
+        appendSystemMessage(`🔄 ${data.rejoinedPlayer} has rejoined the game!`);
         break;
       case 'timeUp':
         playSound('timeUp');
-        setMessages(prev => [...prev, { 
-          text: data.message || "⏰ Time's up! Moving to next turn...", 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        appendSystemMessage(data.message || "⏰ Time's up! Moving to next turn...");
         if (data.word) {
-          setMessages(prev => [...prev, { 
-            text: `💡 The word was: ${data.word}`, 
-            type: 'system', 
-            timestamp: Date.now() 
-          }]);
+          appendSystemMessage(`💡 The word was: ${data.word}`);
         }
         clearRoundTimer();
         break;
       case 'playerLeft':
-        setGame(data.game);
-        syncConnectionIdFromGame(data.game);
-        syncRoleFromGame(data.game);
+        applyGame(data.game);
         // Clear round timer if the game ended due to player disconnect
         if (data.game.gameState === 'ENDED') {
           clearRoundTimer();
         }
-        setMessages(prev => [...prev, { 
-          text: data.message || 'A player left the game', 
-          type: 'system', 
-          timestamp: Date.now() 
-        }]);
+        appendSystemMessage(data.message || 'A player left the game');
         break;
       case 'error':
         setErrorMessage(data.message || 'An error occurred');
@@ -675,11 +612,7 @@ const App: React.FC = () => {
         setPublicGames(data.games || []);
         break;
       case 'statusMessage':
-        setMessages(prev => [...prev, { 
-          text: data.message, 
-          type: 'system', 
-          timestamp: data.timestamp || Date.now() 
-        }]);
+        appendSystemMessage(data.message, data.timestamp);
         break;
       default:
         console.log('Unknown message:', data);
@@ -805,12 +738,7 @@ const App: React.FC = () => {
     if (game) sendMessage({ action: 'leaveGame', gameId: game.gameId, sessionId });
     setGame(null);
     setIsLoading(false);
-    setIsDescriber(false);
-    setIsChoosingWord(false);
-    setSecretWord('');
-    setCurrentHint('');
-    setWordOptions([]);
-    setEmojis([]);
+    clearTurnView();
     setGuess('');
     setMessages([]);
     clearRoundTimer();
