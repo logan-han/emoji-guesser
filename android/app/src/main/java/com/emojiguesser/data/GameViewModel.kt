@@ -22,18 +22,27 @@ class GameViewModel internal constructor(
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, GameClient())
 
-    private val prefs = application.getSharedPreferences("emoji_guesser", Context.MODE_PRIVATE)
-    private val app get() = getApplication<EmojiGuesserApp>()
-    private val seenEventIds = ArrayDeque<String>()
-    private val seenEventIdSet = mutableSetOf<String>()
+    companion object {
+        // Already stored on players' devices, and the backup rules name the file.
+        private const val PREFS_NAME = "emoji_guesser"
+        private const val KEY_SESSION_ID = "session_id"
+        private const val KEY_PLAYER_NAME = "player_name"
 
-    val sessionId: String = prefs.getString("session_id", null) ?: run {
+        private const val MAX_SEEN_EVENT_IDS = 200
+    }
+
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val app get() = getApplication<EmojiGuesserApp>()
+    // Insertion-ordered, so first() is the oldest id.
+    private val seenEventIds = mutableSetOf<String>()
+
+    val sessionId: String = prefs.getString(KEY_SESSION_ID, null) ?: run {
         val newId = UUID.randomUUID().toString()
-        prefs.edit().putString("session_id", newId).apply()
+        prefs.edit().putString(KEY_SESSION_ID, newId).apply()
         newId
     }
 
-    private val _playerName = MutableStateFlow(prefs.getString("player_name", "") ?: "")
+    private val _playerName = MutableStateFlow(prefs.getString(KEY_PLAYER_NAME, "") ?: "")
     val playerName: StateFlow<String> = _playerName.asStateFlow()
 
     val connectionState: StateFlow<ConnectionState> = client.connectionState
@@ -103,28 +112,26 @@ class GameViewModel internal constructor(
 
     private fun handleServerMessage(message: ServerMessage) {
         message.eventId?.let { eventId ->
-            if (!seenEventIdSet.add(eventId)) return
-            seenEventIds.addLast(eventId)
-            if (seenEventIds.size > 200) {
-                seenEventIdSet.remove(seenEventIds.removeFirst())
-            }
+            if (!seenEventIds.add(eventId)) return
+            if (seenEventIds.size > MAX_SEEN_EVENT_IDS) seenEventIds.remove(seenEventIds.first())
         }
 
         when (message.action) {
-            "gameCreated", "playerJoined", "gameStarted", "playerNameUpdated",
-            "gameRestarted", "playerLeft", "nextTurn", "playerReconnected",
+            "gameCreated", "playerNameUpdated", "playerLeft", "playerReconnected",
             "spectatorJoined", "gameUpdated" -> {
+                message.game?.let { updateGame(it) }
+            }
+            "playerJoined" -> {
                 message.game?.let { game ->
-                    val previousPlayerCount = _currentGame.value?.players?.size ?: 0
-                    if (!updateGame(game, isRestart = message.action == "gameRestarted")) return
-                    when (message.action) {
-                        "gameStarted", "nextTurn", "gameRestarted" -> {
-                            resetTurn()
-                            if (message.action == "gameStarted") app.sounds.play(SoundEvent.GameStart)
-                        }
-                        "playerJoined" -> if (game.players.size > previousPlayerCount) {
-                            app.sounds.play(SoundEvent.PlayerJoined)
-                        }
+                    val grew = game.players.size > (_currentGame.value?.players?.size ?: 0)
+                    if (updateGame(game) && grew) app.sounds.play(SoundEvent.PlayerJoined)
+                }
+            }
+            "gameStarted", "nextTurn", "gameRestarted" -> {
+                message.game?.let { game ->
+                    if (updateGame(game, isRestart = message.action == "gameRestarted")) {
+                        resetTurn()
+                        if (message.action == "gameStarted") app.sounds.play(SoundEvent.GameStart)
                     }
                 }
             }
@@ -159,7 +166,7 @@ class GameViewModel internal constructor(
             }
             "newGuess" -> {
                 message.text?.let { text ->
-                    val guesserName = getCurrentPlayerName(message.guesserId)
+                    val guesserName = playerNameFor(message.guesserId)
                     _guesses.value = _guesses.value + GuessEntry(
                         text = text,
                         guesserId = message.guesserId ?: "",
@@ -191,8 +198,13 @@ class GameViewModel internal constructor(
         }
     }
 
-    private fun getCurrentPlayerName(connectionId: String?): String? {
+    private fun playerNameFor(connectionId: String?): String? {
         return _currentGame.value?.players?.find { it.connectionId == connectionId }?.name
+    }
+
+    private fun clickFeedback() {
+        app.sounds.play(SoundEvent.ButtonClick)
+        app.haptics.click()
     }
 
     fun connect() {
@@ -206,7 +218,7 @@ class GameViewModel internal constructor(
 
     fun setPlayerName(name: String) {
         _playerName.value = name
-        prefs.edit().putString("player_name", name).apply()
+        prefs.edit().putString(KEY_PLAYER_NAME, name).apply()
     }
 
     fun setSoundsEnabled(enabled: Boolean) {
@@ -219,30 +231,26 @@ class GameViewModel internal constructor(
 
     fun createGame(timeLimit: Int = 120, maxRounds: Int = 2, isPublic: Boolean = false) {
         client.createGame(sessionId, _playerName.value, timeLimit, maxRounds, isPublic)
-        app.sounds.play(SoundEvent.ButtonClick)
-        app.haptics.click()
+        clickFeedback()
     }
 
     fun joinGame(gameId: String) {
         client.joinGame(gameId, sessionId, _playerName.value)
-        app.sounds.play(SoundEvent.ButtonClick)
-        app.haptics.click()
+        clickFeedback()
     }
 
     fun startGame(timeLimit: Int = 120, maxRounds: Int = 2) {
         _currentGame.value?.let { game ->
             client.startGame(game.gameId, sessionId, timeLimit, maxRounds)
         }
-        app.sounds.play(SoundEvent.ButtonClick)
-        app.haptics.click()
+        clickFeedback()
     }
 
     fun chooseWord(word: String) {
         _currentGame.value?.let { game ->
             client.chooseWord(game.gameId, word)
         }
-        app.sounds.play(SoundEvent.ButtonClick)
-        app.haptics.click()
+        clickFeedback()
     }
 
     fun submitEmoji(emoji: String) {
@@ -274,8 +282,7 @@ class GameViewModel internal constructor(
         _currentGame.value?.let { game ->
             client.restartGame(game.gameId, sessionId, timeLimit)
         }
-        app.sounds.play(SoundEvent.ButtonClick)
-        app.haptics.click()
+        clickFeedback()
     }
 
     fun leaveGame() {

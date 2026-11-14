@@ -234,6 +234,17 @@ class GameViewModelMessagesTest {
     }
 
     @Test
+    fun `a late playerJoined for an ended game is ignored and stays silent`() {
+        rule.server(ServerMessage(action = "gameEnded", game = game(state = "ENDED", round = 5)))
+
+        rule.server(ServerMessage(action = "playerJoined", game = game(state = "WAITING", players = listOf(ann, bob, cat), round = 6)))
+
+        assertEquals("ENDED", vm.currentGame.value?.gameState)
+        assertEquals(5, vm.currentGame.value?.currentRound)
+        assertEquals(0, rule.plays(SoundEvent.PlayerJoined))
+    }
+
+    @Test
     fun `errors are surfaced and unknown actions change nothing`() {
         rule.server(ServerMessage(action = "statusMessage", message = "Ann is choosing a word..."))
         rule.server(ServerMessage(action = "somethingNew", game = game()))
