@@ -157,16 +157,21 @@ function beginTurn(change: Change, announce: 'gameStarted' | 'nextTurn') {
   });
 }
 
+/** The fields that only mean something during a turn. */
+function clearTurn(game: Game) {
+  delete game.currentDescriberIndex;
+  delete game.turnState;
+  delete game.turnStartTime;
+  delete game.secretWord;
+  delete game.wordOptions;
+  delete game.currentHint;
+}
+
 function endGame(change: Change, message?: string) {
   const { game } = change;
   game.gameState = 'ENDED';
   game.endedAt = change.nowIso;
-  delete game.turnState;
-  delete game.turnStartTime;
-  delete game.secretWord;
-  delete game.currentHint;
-  delete game.wordOptions;
-  delete game.currentDescriberIndex;
+  clearTurn(game);
   change.sendGame(everyone, 'gameEnded', message ? { message } : {});
 }
 
@@ -332,7 +337,7 @@ export type Action =
   | { action: 'leaveGame' }
   | { action: 'timeUp' | 'updateHint' | 'heartbeat' };
 
-export const GAME_ACTIONS = new Set<string>([
+export const GAME_ACTIONS: ReadonlySet<string> = new Set<Action['action']>([
   'joinGame', 'startGame', 'chooseWord', 'submitGuess', 'submitEmoji', 'clearEmojis',
   'updatePlayerName', 'restartGame', 'leaveGame', 'timeUp', 'updateHint', 'heartbeat',
 ]);
@@ -511,13 +516,8 @@ function restart(change: Change, session: string, timeLimit: unknown) {
 
   game.gameState = 'WAITING';
   delete game.currentRound;
-  delete game.currentDescriberIndex;
-  delete game.turnState;
-  delete game.turnStartTime;
   delete game.endedAt;
-  delete game.secretWord;
-  delete game.wordOptions;
-  delete game.currentHint;
+  clearTurn(game);
   game.players.push(...game.spectators.map(({ isSpectator: _spectator, ...member }) => ({ ...member, score: 0 })));
   game.spectators = [];
   for (const player of game.players) {
