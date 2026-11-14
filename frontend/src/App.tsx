@@ -3,6 +3,7 @@ import './App.css';
 import EmojiPicker, { EmojiClickData } from 'emoji-picker-react';
 import { playSound } from './sounds';
 import { GameSocket } from './gameSocket';
+import { randomName, sanitizeName, stripTags } from '../server/names';
 
 interface Player {
   connectionId: string;
@@ -60,39 +61,6 @@ type WebSocketIncomingMessage = {
   [key: string]: any;
 }
 
-const PLAYER_NAME_ADJECTIVES = [
-  'Sunny',
-  'Lucky',
-  'Pixel',
-  'Cosmic',
-  'Jolly',
-  'Neon',
-  'Clever',
-  'Zesty',
-];
-
-const PLAYER_NAME_NOUNS = [
-  'Mango',
-  'Panda',
-  'Rocket',
-  'Waffle',
-  'Noodle',
-  'Comet',
-  'Puzzle',
-  'Sprout',
-];
-
-// Repeat until stable so nested markup such as `<<b>b>` cannot survive a single pass
-const stripHtmlTags = (value: string): string => {
-  let previous: string;
-  let current = value;
-  do {
-    previous = current;
-    current = current.replace(/<[^>]*>/g, '');
-  } while (current !== previous);
-  return current;
-};
-
 // Session IDs authenticate reconnects, so they must come from a CSPRNG
 const generateSessionId = (): string => {
   if (typeof crypto === 'undefined') {
@@ -108,12 +76,7 @@ const generateSessionId = (): string => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
-const generateRandomPlayerName = (): string => {
-  const adjective = PLAYER_NAME_ADJECTIVES[Math.floor(Math.random() * PLAYER_NAME_ADJECTIVES.length)];
-  const noun = PLAYER_NAME_NOUNS[Math.floor(Math.random() * PLAYER_NAME_NOUNS.length)];
-  const suffix = Math.floor(10 + Math.random() * 90);
-  return `${adjective} ${noun} ${suffix}`;
-};
+const generateRandomPlayerName = (): string => randomName(Math.random);
 
 const avatarColors = ['var(--tomato)', 'var(--teal)', 'var(--gold)', 'var(--plum)', 'var(--sage)'];
 
@@ -182,18 +145,13 @@ const App: React.FC = () => {
   const maxReconnectAttempts = 5;
 
   // Input validation helpers
-  const sanitizePlayerName = (name: string): string => {
-    // Remove HTML tags, limit length, trim whitespace
-    return stripHtmlTags(name).trim().slice(0, 20);
-  };
-
   const sanitizeGuess = (guess: string): string => {
     // Remove HTML tags, limit length, normalize
-    return stripHtmlTags(guess).trim().toLowerCase().slice(0, 50);
+    return stripTags(guess).trim().toLowerCase().slice(0, 50);
   };
 
   const isValidPlayerName = (name: string): boolean => {
-    const sanitized = sanitizePlayerName(name);
+    const sanitized = sanitizeName(name);
     return sanitized.length >= 1 && sanitized.length <= 20;
   };
 
@@ -734,7 +692,7 @@ const App: React.FC = () => {
 
   const createGame = () => {
     playSound('buttonClick');
-    const sanitizedName = sanitizePlayerName(playerName) || generateRandomPlayerName();
+    const sanitizedName = sanitizeName(playerName) || generateRandomPlayerName();
     setIsLoading(true);
     setPlayerName(sanitizedName);
     localStorage.setItem('emoji-guesser-player-name', sanitizedName);
@@ -750,7 +708,7 @@ const App: React.FC = () => {
   const joinGameById = (id?: string) => {
     playSound('buttonClick');
     const gameToJoin = id || gameIdInput;
-    const sanitizedName = sanitizePlayerName(playerName) || generateRandomPlayerName();
+    const sanitizedName = sanitizeName(playerName) || generateRandomPlayerName();
     if (gameToJoin) {
       setIsLoading(true);
       setPlayerName(sanitizedName);
@@ -762,7 +720,7 @@ const App: React.FC = () => {
   };
 
   const updatePlayerName = (newName: string) => {
-    const sanitizedName = sanitizePlayerName(newName);
+    const sanitizedName = sanitizeName(newName);
     if (!isValidPlayerName(sanitizedName)) {
       // Reset to the current player's name from the game state
       if (game) {

@@ -1,6 +1,9 @@
+import { randomName, sanitizeName, stripTags } from './names.js';
 import { everyone, except, only } from './types.js';
 import type { Audience, Game, Message, Outgoing, Player } from './types.js';
 import { generateHint, nextHintAt, pickWords } from './words.js';
+
+export { randomName, sanitizeName, stripTags };
 
 /** How long a describer has to pick a word before the first option is picked for them. */
 export const WORD_CHOICE_MS = 10_000;
@@ -16,21 +19,6 @@ export interface Result {
   /** The game after the change, or null when it should be deleted. */
   game: Game | null;
   out: Outgoing[];
-}
-
-// Repeat until stable so nested markup such as `<<b>b>` cannot survive a single pass
-export function stripTags(value: string): string {
-  let previous: string;
-  let current = value;
-  do {
-    previous = current;
-    current = current.replace(/<[^>]*>/g, '');
-  } while (current !== previous);
-  return current;
-}
-
-export function sanitizeName(name: unknown): string {
-  return typeof name === 'string' ? stripTags(name).trim().slice(0, 20) : '';
 }
 
 function sanitizeGuess(guess: unknown): string {
@@ -50,15 +38,6 @@ function wholeNumberIn(value: unknown, min: number, max: number): number | undef
 
 export const validTimeLimit = (value: unknown) => wholeNumberIn(value, 30, 600);
 export const validMaxRounds = (value: unknown) => wholeNumberIn(value, 1, 10);
-
-const ADJECTIVES = ['Sunny', 'Lucky', 'Pixel', 'Cosmic', 'Jolly', 'Neon', 'Clever', 'Zesty'];
-const NOUNS = ['Mango', 'Panda', 'Rocket', 'Waffle', 'Noodle', 'Comet', 'Puzzle', 'Sprout'];
-
-export function randomName(random: () => number): string {
-  const adjective = ADJECTIVES[Math.floor(random() * ADJECTIVES.length)];
-  const noun = NOUNS[Math.floor(random() * NOUNS.length)];
-  return `${adjective} ${noun} ${Math.floor(10 + random() * 90)}`;
-}
 
 export const describerOf = (game: Game): Player | undefined =>
   game.currentDescriberIndex === undefined ? undefined : game.players[game.currentDescriberIndex];
