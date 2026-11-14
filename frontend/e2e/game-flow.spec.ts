@@ -21,6 +21,42 @@ async function expectConnected(page: Page) {
   await expect(page.locator('.conn-pill')).toContainText('Connected', { timeout: 5000 });
 }
 
+// Opens the lobby against the mocked API and creates a game, which the API answers with `responses`.
+async function createGameWith(page: Page, responses: Record<string, any | any[]>) {
+  await mockApi(page, responses);
+  await page.goto('/');
+  await expectConnected(page);
+  await page.getByRole('button', { name: 'Create New Game' }).click();
+}
+
+// Each call builds a fresh game, so no test can change another test's reply.
+const waitingGame = (overrides: Record<string, unknown> = {}) => ({
+  gameId: 'ABC123',
+  gameState: 'WAITING',
+  players: [{ name: 'Player 1', connectionId: 'test-conn-123', score: 0 }],
+  ownerId: 'test-conn-123',
+  ...overrides
+});
+
+const gameInProgress = (overrides: Record<string, unknown> = {}) => ({
+  gameId: 'ABC123',
+  gameState: 'IN_PROGRESS',
+  players: [
+    { name: 'Player 1', connectionId: 'test-conn-123', score: 0 },
+    { name: 'Player 2', connectionId: 'other-conn', score: 0 }
+  ],
+  ownerId: 'test-conn-123',
+  currentRound: 1,
+  ...overrides
+});
+
+const endedGame = (players: Record<string, unknown>[]) => ({
+  gameId: 'ABC123',
+  gameState: 'ENDED',
+  players,
+  ownerId: 'test-conn-123'
+});
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem('emoji-guesser-player-name', 'TestPlayer');
@@ -29,28 +65,12 @@ test.beforeEach(async ({ page }) => {
 
 test.describe('Game Creation Flow', () => {
   test('should create a new game and show lobby', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameCreated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
-          players: [{ name: 'Player 1', connectionId: 'test-conn-123', score: 0 }],
-          ownerId: 'test-conn-123',
-          ownerSessionId: 'test-session',
-          timeLimit: 120,
-          maxRounds: 2
-        }
+        game: waitingGame({ ownerSessionId: 'test-session', timeLimit: 120, maxRounds: 2 })
       }
     });
-
-    await page.goto('/');
-
-    // Wait for connection
-    await expectConnected(page);
-
-    // Click create game
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByText(/Room .*ABC123/)).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('heading', { name: /Share this link/i })).toBeVisible();
@@ -58,24 +78,12 @@ test.describe('Game Creation Flow', () => {
   });
 
   test('should show game settings for owner', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameCreated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
-          players: [{ name: 'Player 1', connectionId: 'test-conn-123', score: 0 }],
-          ownerId: 'test-conn-123',
-          ownerSessionId: 'test-session',
-          timeLimit: 120,
-          maxRounds: 2
-        }
+        game: waitingGame({ ownerSessionId: 'test-session', timeLimit: 120, maxRounds: 2 })
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('heading', { name: /Round rules/i })).toBeVisible({ timeout: 5000 });
     await expect(page.getByText(/Round time/)).toBeVisible();
@@ -85,24 +93,17 @@ test.describe('Game Creation Flow', () => {
 
 test.describe('Game Lobby', () => {
   test('should display player list', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameCreated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
+        game: waitingGame({
           players: [
             { name: 'Player 1', connectionId: 'test-conn-123', score: 0 },
             { name: 'Player 2', connectionId: 'other-conn', score: 0 }
-          ],
-          ownerId: 'test-conn-123'
-        }
+          ]
+        })
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('heading', { name: /Players/i })).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Player 1')).toBeVisible();
@@ -112,21 +113,9 @@ test.describe('Game Lobby', () => {
     // Grant clipboard permissions
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 
-    await mockApi(page, {
-      createGame: {
-        action: 'gameCreated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
-          players: [{ name: 'Player 1', connectionId: 'test-conn-123', score: 0 }],
-          ownerId: 'test-conn-123'
-        }
-      }
+    await createGameWith(page, {
+      createGame: { action: 'gameCreated', game: waitingGame() }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('heading', { name: /Share this link/i })).toBeVisible({ timeout: 5000 });
 
@@ -138,30 +127,13 @@ test.describe('Game Lobby', () => {
   });
 
   test('should allow editing player name', async ({ page }) => {
-    await mockApi(page, {
-      createGame: {
-        action: 'gameCreated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
-          players: [{ name: 'Player 1', connectionId: 'test-conn-123', score: 0 }],
-          ownerId: 'test-conn-123'
-        }
-      },
+    await createGameWith(page, {
+      createGame: { action: 'gameCreated', game: waitingGame() },
       updatePlayerName: {
         action: 'playerNameUpdated',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'WAITING',
-          players: [{ name: 'NewName', connectionId: 'test-conn-123', score: 0 }],
-          ownerId: 'test-conn-123'
-        }
+        game: waitingGame({ players: [{ name: 'NewName', connectionId: 'test-conn-123', score: 0 }] })
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     // Click to edit name
     const playerNameButton = page.getByRole('button', { name: /Player 1.*click to edit/i });
@@ -176,58 +148,24 @@ test.describe('Game Lobby', () => {
 
 test.describe('Game In Progress', () => {
   test('should display game in progress view', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameStarted',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'IN_PROGRESS',
-          players: [
-            { name: 'Player 1', connectionId: 'test-conn-123', score: 0 },
-            { name: 'Player 2', connectionId: 'other-conn', score: 0 }
-          ],
-          ownerId: 'test-conn-123',
-          currentRound: 1,
-          currentDescriberIndex: 1,
-          turnState: 'DESCRIBING',
-          timeLimit: 120
-        }
+        game: gameInProgress({ currentDescriberIndex: 1, turnState: 'DESCRIBING', timeLimit: 120 })
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.locator('[data-screen-label^="03 Game"]')).toBeVisible({ timeout: 5000 });
     await expect(page.getByText(/Scoreboard/)).toBeVisible();
   });
 
   test('should show word choosing view for describer', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: [
-        {
-          action: 'gameStarted',
-          game: {
-            gameId: 'ABC123',
-            gameState: 'IN_PROGRESS',
-            players: [
-              { name: 'Player 1', connectionId: 'test-conn-123', score: 0 },
-              { name: 'Player 2', connectionId: 'other-conn', score: 0 }
-            ],
-            ownerId: 'test-conn-123',
-            currentRound: 1,
-            currentDescriberIndex: 0,
-            turnState: 'CHOOSING_WORD'
-          }
-        },
+        { action: 'gameStarted', game: gameInProgress({ currentDescriberIndex: 0, turnState: 'CHOOSING_WORD' }) },
         { action: 'chooseWord', wordOptions: ['elephant', 'pizza', 'bicycle'] }
       ]
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('heading', { name: /Pick a word/i })).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('button', { name: 'elephant' })).toBeVisible();
@@ -236,28 +174,16 @@ test.describe('Game In Progress', () => {
   });
 
   test('should show guess input for non-describer', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameStarted',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'IN_PROGRESS',
-          players: [
-            { name: 'Player 1', connectionId: 'test-conn-123', score: 0 },
-            { name: 'Player 2', connectionId: 'other-conn', score: 0 }
-          ],
-          ownerId: 'test-conn-123',
-          currentRound: 1,
+        game: gameInProgress({
           currentDescriberIndex: 1, // Other player is describer
           turnState: 'DESCRIBING',
           currentHint: '_ _ _ _ _ _ _'
-        }
+        })
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByPlaceholder('Type your guess...')).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('button', { name: 'Guess', exact: true })).toBeVisible();
@@ -266,24 +192,15 @@ test.describe('Game In Progress', () => {
 
 test.describe('Game End', () => {
   test('should display game ended view with scores', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameEnded',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'ENDED',
-          players: [
-            { name: 'Player 1', connectionId: 'test-conn-123', score: 150 },
-            { name: 'Player 2', connectionId: 'other-conn', score: 100 }
-          ],
-          ownerId: 'test-conn-123'
-        }
+        game: endedGame([
+          { name: 'Player 1', connectionId: 'test-conn-123', score: 150 },
+          { name: 'Player 2', connectionId: 'other-conn', score: 100 }
+        ])
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.locator('[data-screen-label="04 Results"]')).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('heading', { name: /takes the crown/i })).toBeVisible();
@@ -292,46 +209,24 @@ test.describe('Game End', () => {
   });
 
   test('should show play again and back to lobby buttons', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameEnded',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'ENDED',
-          players: [
-            { name: 'Player 1', connectionId: 'test-conn-123', score: 150 }
-          ],
-          ownerId: 'test-conn-123'
-        }
+        game: endedGame([{ name: 'Player 1', connectionId: 'test-conn-123', score: 150 }])
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('button', { name: /Play Again/i })).toBeVisible({ timeout: 5000 });
     await expect(page.getByRole('button', { name: /Back to Lobby/i })).toBeVisible();
   });
 
   test('should return to lobby when back button clicked', async ({ page }) => {
-    await mockApi(page, {
+    await createGameWith(page, {
       createGame: {
         action: 'gameEnded',
-        game: {
-          gameId: 'ABC123',
-          gameState: 'ENDED',
-          players: [
-            { name: 'Player 1', connectionId: 'test-conn-123', score: 150 }
-          ],
-          ownerId: 'test-conn-123'
-        }
+        game: endedGame([{ name: 'Player 1', connectionId: 'test-conn-123', score: 150 }])
       }
     });
-
-    await page.goto('/');
-    await expectConnected(page);
-    await page.getByRole('button', { name: 'Create New Game' }).click();
 
     await expect(page.getByRole('button', { name: /Back to Lobby/i })).toBeVisible({ timeout: 5000 });
     await page.getByRole('button', { name: /Back to Lobby/i }).click();
