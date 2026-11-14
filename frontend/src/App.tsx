@@ -4,39 +4,15 @@ import EmojiPicker, { EmojiClickData } from 'emoji-picker-react';
 import { playSound } from './sounds';
 import { GameSocket } from './gameSocket';
 import { randomName, sanitizeName, stripTags } from '../server/names';
-
-interface Player {
-  connectionId: string;
-  sessionId?: string;
-  name: string;
-  score: number;
-  wantsToPlayAgain?: boolean;
-  isSpectator?: boolean;
-}
-
-interface Game {
-  gameId: string;
-  ownerId: string;
-  ownerSessionId?: string;
-  players: Player[];
-  spectators?: Player[];
-  gameState: 'WAITING' | 'IN_PROGRESS' | 'ENDED';
-  currentRound?: number;
-  currentDescriberIndex?: number;
-  secretWord?: string;
-  wordOptions?: string[];
-  turnState?: 'CHOOSING_WORD' | 'DESCRIBING';
-  timeLimit?: number;
-  maxRounds?: number;
-  turnStartTime?: string;
-  currentHint?: string;
-}
-
-interface Message {
-  text: string;
-  type: 'guess' | 'system' | 'emoji';
-  timestamp: number;
-}
+import { avatarColors } from './avatars';
+import type { Game, Message, Player } from './types';
+import Avatar from './components/Avatar';
+import ChatPanel from './components/ChatPanel';
+import HintRail from './components/HintRail';
+import PublicRooms from './components/PublicRooms';
+import Results from './components/Results';
+import Scoreboard from './components/Scoreboard';
+import WordPicker from './components/WordPicker';
 
 // WebSocket message types
 interface WebSocketOutgoingMessage {
@@ -77,18 +53,6 @@ const generateSessionId = (): string => {
 };
 
 const generateRandomPlayerName = (): string => randomName(Math.random);
-
-const avatarColors = ['var(--tomato)', 'var(--teal)', 'var(--gold)', 'var(--plum)', 'var(--sage)'];
-
-const getInitials = (name: string): string => (
-  name
-    .split(' ')
-    .map(part => part[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase() || '?'
-);
 
 // A reload, or a reconnect, rejoins whatever game the URL names, however the player got in.
 const rememberGameInUrl = (gameId: string) => {
@@ -750,33 +714,11 @@ const App: React.FC = () => {
   const currentDescriber = game?.currentDescriberIndex !== undefined
     ? game.players[game.currentDescriberIndex]
     : undefined;
-  const hintLetters = currentHint ? currentHint.split('') : [];
   const inviteLink = game ? `${window.location.origin}${window.location.pathname}?gameId=${game.gameId}` : '';
   const statusText = connected ? 'Connected' : reconnectAttemptsRef.current < maxReconnectAttempts ? 'Reconnecting...' : 'Disconnected';
   const roundLabel = game?.currentRound && game?.maxRounds
     ? `Round ${game.currentRound} / ${game.maxRounds}`
     : `Round ${game?.currentRound || 1}`;
-
-  const renderAvatar = (name: string, color = 'var(--accent)', size = 32) => (
-    <div className="av" style={{ width: size, height: size, background: color, fontSize: size * 0.4 }}>
-      {getInitials(name)}
-    </div>
-  );
-
-  const renderChatMessage = (msg: Message, index: number) => {
-    if (msg.type === 'system') {
-      return <div key={index} className="msg system">{msg.text}</div>;
-    }
-
-    const [who, ...bodyParts] = msg.text.includes(':') ? msg.text.split(':') : ['Guess', msg.text];
-    return (
-      <div key={index} className={`msg ${msg.type === 'emoji' ? 'correct' : ''}`}>
-        <span className="sr-only">{msg.text}</span>
-        <span className="who">{who}</span>
-        <span className="body">{bodyParts.join(':').trim() || msg.text}</span>
-      </div>
-    );
-  };
 
   return (
     <div className="shell app" data-theme="confetti" data-accent="tomato">
@@ -924,54 +866,7 @@ const App: React.FC = () => {
               </div>
             </div>
 
-            <div className="card public-card">
-              <div className="public-card-header">
-                <div>
-                  <p className="eyebrow eyebrow-flush">Browse</p>
-                  <h3 className="section-title section-title-sm">Public rooms</h3>
-                </div>
-                <div className="meta">
-                  <span className="live-indicator">Live</span>
-                  <span>{publicGames.length} open</span>
-                </div>
-              </div>
-              {publicGames.length > 0 ? (
-                <div className="games-list">
-                  {publicGames.map((publicGame) => (
-                    <button
-                      type="button"
-                      key={publicGame.gameId}
-                      className="game-row"
-                      onClick={() => joinGameById(publicGame.gameId)}
-                      disabled={!connected || isLoading}
-                    >
-                      <div className="game-avatar">🎭</div>
-                      <div className="game-meta">
-                        <div className="id">#{publicGame.gameId}</div>
-                        <div className="title">{publicGame.players[0]?.name || 'Open room'}</div>
-                      </div>
-                      <div className="player-stack">
-                        {publicGame.players.slice(0, 3).map((player) => (
-                          <div key={player.connectionId || player.name} className="pip" title={player.name}>
-                            {getInitials(player.name).slice(0, 1)}
-                          </div>
-                        ))}
-                        <span className="more">{publicGame.players.length}</span>
-                      </div>
-                      <span className={`status-tag ${publicGame.gameState === 'WAITING' ? 'waiting' : 'playing'}`}>
-                        {publicGame.gameState === 'WAITING' ? 'Waiting' : 'Playing'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-state">
-                  <div className="empty-state-mark">🎯</div>
-                  <h4>No public rooms</h4>
-                  <p>Create a public game to get started.</p>
-                </div>
-              )}
-            </div>
+            <PublicRooms games={publicGames} disabled={!connected || isLoading} onJoin={joinGameById} />
           </div>
 
           <p className="coffee-note">
@@ -1020,7 +915,7 @@ const App: React.FC = () => {
                 <div className="players-grid">
                   {activePlayers.map((player, index) => (
                     <div key={player.connectionId || player.name} className={`player-tile ${isCurrentPlayer(player) ? 'you' : ''}`}>
-                      {renderAvatar(player.name, isCurrentPlayer(player) ? 'var(--ink)' : avatarColors[index % avatarColors.length], 38)}
+                      <Avatar name={player.name} color={isCurrentPlayer(player) ? 'var(--ink)' : avatarColors[index % avatarColors.length]} size={38} />
                       <div className="player-name-cell">
                         {isCurrentPlayer(player) && editingName ? (
                           <input
@@ -1139,30 +1034,7 @@ const App: React.FC = () => {
           )}
 
           {isChoosingWord && wordOptions.length > 0 && (
-            <div className="word-picker-backdrop">
-              <div className="card word-picker-card">
-                <div className="word-picker-head">
-                  <div>
-                    <p className="eyebrow">Your turn to describe</p>
-                    <h2 className="section-title">Pick a <em>word</em></h2>
-                    <span className="sr-only">Choose a Word to Describe</span>
-                  </div>
-                  <div className="timer">
-                    <span className="label">Choose in</span>
-                    <span>0:{(chooseWordTimeLeft || 0).toString().padStart(2, '0')}</span>
-                  </div>
-                </div>
-                <p className="helper-copy">Select one of the words below.</p>
-                <div className="word-choices">
-                  {wordOptions.map((word, index) => (
-                    <button key={word} onClick={() => chooseWord(word)} className="word-choice">
-                      <span className="num">0{index + 1}</span>
-                      {word}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <WordPicker options={wordOptions} secondsLeft={chooseWordTimeLeft} onChoose={chooseWord} />
           )}
 
           <section className="round-bar">
@@ -1191,7 +1063,7 @@ const App: React.FC = () => {
               <div className="stage">
                 <div className="stage-head">
                   <div className="who">
-                    {renderAvatar(isDescriber ? 'You' : currentDescriber?.name || 'Player', 'var(--plum)', 28)}
+                    <Avatar name={isDescriber ? 'You' : currentDescriber?.name || 'Player'} color="var(--plum)" size={28} />
                     <span><strong>{isDescriber ? 'You' : currentDescriber?.name || 'Player'}</strong> {isDescriber ? 'are describing' : 'is describing'}</span>
                   </div>
                   <span className="stage-count">{emojis.length} emoji played</span>
@@ -1204,13 +1076,7 @@ const App: React.FC = () => {
                   ))}
                 </div>
                 {(currentHint || !isDescriber) && (
-                  <div className="hint-rail" aria-label="Word hint">
-                    {hintLetters.length > 0 ? hintLetters.map((character, index) => (
-                      character === ' '
-                        ? <div key={index} className="hint-space" />
-                        : <div key={index} className={`hint-letter ${character === '_' ? 'blank' : ''}`}>{character === '_' ? '_' : character}</div>
-                    )) : <div className="canvas-empty">Hint pending</div>}
-                  </div>
+                  <HintRail hint={currentHint} />
                 )}
               </div>
 
@@ -1243,113 +1109,29 @@ const App: React.FC = () => {
             </div>
 
             <div className="sidebar">
-              <div className="card scoreboard-card">
-                <div className="head">
-                  <h3 className="section-title section-title-xxs">Scoreboard</h3>
-                  <span className="soft-note">{game.players.length} players</span>
-                </div>
-                <div className="scoreboard-list">
-                  {sortedPlayers.map((player, index) => (
-                    <div key={player.connectionId || player.name} className={`score-row ${isCurrentPlayer(player) ? 'you' : ''} ${currentDescriber?.connectionId === player.connectionId ? 'describer' : ''}`}>
-                      <span className="rank">#{index + 1}</span>
-                      {renderAvatar(player.name, avatarColors[index % avatarColors.length], 32)}
-                      <div className="nm">
-                        {player.name}
-                        {currentDescriber?.connectionId === player.connectionId && <span className="role">· describing</span>}
-                        {isCurrentPlayer(player) && <span className="role">· you</span>}
-                      </div>
-                      <span className="pts">{player.score}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <Scoreboard players={sortedPlayers} describerId={currentDescriber?.connectionId} isYou={isCurrentPlayer} />
 
-              <div className="card chat-card">
-                <div className="head">
-                  <h3 className="section-title section-title-xxs">Guesses</h3>
-                  <span className="soft-note">Live</span>
-                </div>
-                <div className="chat-stream" ref={messagesEndRef}>
-                  {messages.map(renderChatMessage)}
-                </div>
-                {!isDescriber && !isSpectator && (
-                  <form onSubmit={handleGuessSubmit} className="chat-form">
-                    <input
-                      type="text"
-                      value={guess}
-                      onChange={(e) => setGuess(e.target.value)}
-                      placeholder="Type your guess..."
-                      className="input"
-                      maxLength={50}
-                    />
-                    <button type="submit" disabled={!guess} className="btn btn-primary">
-                      Guess
-                    </button>
-                  </form>
-                )}
-              </div>
+              <ChatPanel
+                messages={messages}
+                streamRef={messagesEndRef}
+                canGuess={!isDescriber && !isSpectator}
+                guess={guess}
+                onGuessChange={setGuess}
+                onSubmit={handleGuessSubmit}
+              />
             </div>
           </div>
         </div>
       )}
 
       {game && game.gameState === 'ENDED' && (
-        <div className="ended-wrap" data-screen-label="04 Results">
-          <div className="ended-confetti" aria-hidden="true">
-            <span>🎉</span><span>🏆</span><span>✨</span>
-          </div>
-          <p className="eyebrow ended-eyebrow">Final · {game.maxRounds || maxRounds} rounds played</p>
-          <h1 className="ended-title">
-            <em>{sortedPlayers.length > 1 ? sortedPlayers[0].name : 'Winner'}</em> takes the crown
-          </h1>
-          <p className="ended-sub">Great game. {sortedPlayers[0]?.score || 0} points across {game.maxRounds || maxRounds} rounds.</p>
-          <span className="sr-only">Final Scores:</span>
-
-          {sortedPlayers.length > 0 && (
-            <div className="podium">
-              {sortedPlayers[1] && (
-                <div className="podium-step second">
-                  <div className="medal">🥈</div>
-                  <div className="nm">{sortedPlayers[1].name}</div>
-                  <div className="pts">{sortedPlayers[1].score} pts</div>
-                </div>
-              )}
-              <div className="podium-step first">
-                <div className="medal">🥇</div>
-                <div className="nm">{sortedPlayers[0].name}</div>
-                <div className="pts">{sortedPlayers[0].score} pts</div>
-                <span className="sr-only">{sortedPlayers[0].score}</span>
-              </div>
-              {sortedPlayers[2] && (
-                <div className="podium-step third">
-                  <div className="medal">🥉</div>
-                  <div className="nm">{sortedPlayers[2].name}</div>
-                  <div className="pts">{sortedPlayers[2].score} pts</div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="also-ran">
-            {sortedPlayers.slice(3).map((player, index) => (
-              <div key={player.connectionId || player.name} className="card-flat result-row">
-                <span className="rank">#{index + 4}</span>
-                {renderAvatar(player.name, 'var(--bg-2)', 28)}
-                <span className="name">{player.name} {player.wantsToPlayAgain && '↻'}</span>
-                <span className="score">{player.score} pts</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="game-ended-actions">
-            <button onClick={playAgain} className="btn btn-primary btn-lg">
-              {isGameOwner() ? 'Play Again' : 'Rejoin Game'}
-            </button>
-            <button onClick={backToLobby} className="btn btn-lg">
-              Back to Lobby
-            </button>
-          </div>
-        </div>
+        <Results
+          players={sortedPlayers}
+          rounds={game.maxRounds || maxRounds}
+          isOwner={Boolean(isGameOwner())}
+          onPlayAgain={playAgain}
+          onBackToLobby={backToLobby}
+        />
       )}
     </div>
   );
